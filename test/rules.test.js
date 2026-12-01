@@ -237,6 +237,10 @@ typed.run("no-import-cycle", rules["no-import-cycle"], {
     { filename: oneWay, code: `import type { a } from "./loop-a";\nimport { type b } from "./loop-b";\nexport type T = typeof a | typeof b;\nexport const lazy = () => import("./loop-a");\n` },
     // A package import is never part of a loop.
     { filename: tsx, code: `import { useState } from "react";\nexport const x = useState;` },
+    // Imports that bring in only types are dropped by the build, so these
+    // two files aren't a loop at runtime.
+    { filename: path.join(fixture, "elide-a.ts"), code: `import { Shape } from "./elide-b";\nexport const area = (s: Shape) => s.r;\n` },
+    { filename: path.join(fixture, "elide-b.ts"), code: `import { area } from "./elide-a";\nexport interface Shape { r: number }\nexport const total = (xs: Shape[]) => xs.map(area);\n` },
   ],
   invalid: [
     {
@@ -248,6 +252,12 @@ typed.run("no-import-cycle", rules["no-import-cycle"], {
       filename: loopB,
       code: `import { a } from "./loop-a";\nexport const b = 1;\nexport const c = () => a;\n`,
       errors: [{ messageId: "cycle", data: { path: "loop-b.ts → loop-a.ts → loop-b.ts" } }],
+    },
+    // With verbatimModuleSyntax, `import { type B }` stays as `import {} from "./b"`, which loads b.
+    {
+      filename: path.join(fixture, "verbatim", "a.ts"),
+      code: `import { type B } from "./b";\nexport const A = 1;\nexport function useB(b: B) { return b; }\n`,
+      errors: [{ messageId: "cycle", data: { path: "a.ts → b.ts → a.ts" } }],
     },
   ],
 });
