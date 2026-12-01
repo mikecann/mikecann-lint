@@ -53,6 +53,8 @@ function isSleepCall(node) {
   if (!node.arguments.length) return false;
   const first = node.arguments[0];
   if (name === "setTimeout") return first.type !== "ArrowFunctionExpression" && first.type !== "FunctionExpression" && first.type !== "Identifier";
+  // `wait(() => ready())` is handed a condition to wait for, not a time.
+  if (FUNCTIONS.has(first.type)) return false;
   return name !== null && SLEEP_NAMES.has(name) && node.callee.type === "Identifier";
 }
 

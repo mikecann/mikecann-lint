@@ -64,3 +64,35 @@ describe("no-unused-vars", () => {
     assert.deepEqual(await lint("file.tsx", code), []);
   });
 });
+
+describe("what's skipped", () => {
+  it("skips every kind of declaration file", async () => {
+    for (const file of ["types.d.ts", "types.d.mts", "types.d.cts"]) {
+      const [result] = await eslint.lintText("export declare const x: number;\n", { filePath: path.join(fixture, file), warnIgnored: true });
+      assert.match(result.messages[0]?.message ?? "", /ignore/, file);
+    }
+  });
+});
+
+const react = new ESLint({
+  cwd: fixture,
+  overrideConfigFile: true,
+  overrideConfig: await mikecannLint({ root: fixture, react: true, convex: true, notReact: ["server/**"] }),
+});
+
+describe("component rules", () => {
+  const rulesFor = async (file) => Object.keys((await react.calculateConfigForFile(path.join(fixture, file))).rules ?? {});
+
+  it("run on components", async () => {
+    const rules = await rulesFor("file.tsx");
+    assert.ok(rules.includes("mikecann-lint/click-shows-progress"));
+    assert.ok(rules.includes("mikecann-lint/no-render-wait-timer"));
+  });
+  it("stay off in tests, Convex functions and notReact files", async () => {
+    for (const file of ["file.test.tsx", "convex/email.tsx", "server/page.tsx"]) {
+      const rules = await rulesFor(file);
+      assert.ok(!rules.includes("mikecann-lint/click-shows-progress"), file);
+      assert.ok(!rules.includes("mikecann-lint/no-render-wait-timer"), file);
+    }
+  });
+});

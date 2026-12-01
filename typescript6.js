@@ -44,7 +44,7 @@ export function useTypeScript6() {
   installed = true;
   if (typeof nodeModule.registerHooks !== "function") {
     process.emitWarning(
-      "mikecann-lint: this Node has no module.registerHooks (needs Node 22.15+), so lint uses the app's own TypeScript. typescript-eslint only supports TypeScript up to 6.0.",
+      "mikecann-lint: this Node has no module.registerHooks (needs Node 22.15+ or 23.5+), so lint uses the app's own TypeScript. typescript-eslint only supports TypeScript up to 6.0.",
     );
     return;
   }

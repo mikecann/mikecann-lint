@@ -42,6 +42,11 @@ typed.run("click-shows-progress", rules["click-shows-progress"], {
     },
     // Other events.
     { filename: tsx, code: `async function save() {}\nconst x = <form onSubmit={save} />;` },
+    // Busy props from React Aria and HeroUI.
+    { filename: tsx, code: `declare function Button(p: { onPress?: () => void; isDisabled?: boolean; children?: string }): null;\nasync function save() {}\ndeclare const busy: boolean;\nconst x = <Button isDisabled={busy} onPress={() => void save()}>Save</Button>;` },
+    { filename: tsx, code: `declare function Button(p: { onPress?: () => void; isPending?: boolean; children?: string }): null;\nasync function save() {}\ndeclare const busy: boolean;\nconst x = <Button isPending={busy} onPress={() => void save()}>Save</Button>;` },
+    // Client-side navigation shows itself (react-router's navigate returns void | Promise<void>).
+    { filename: tsx, code: `interface NavigateFunction { (to: string): void | Promise<void>; (delta: number): void | Promise<void> }\ndeclare const navigate: NavigateFunction;\nconst x = <button onClick={() => navigate("/x")}>Go</button>;` },
   ],
   invalid: [
     { filename: tsx, code: `async function save() {}\nconst x = <button onClick={save}>Save</button>;`, errors: [{ messageId: "progress" }] },
@@ -50,11 +55,21 @@ typed.run("click-shows-progress", rules["click-shows-progress"], {
     { filename: tsx, code: `async function save() {}\nconst x = <button onClick={() => void save()}>Save</button>;`, errors: [{ messageId: "progress" }] },
     { filename: tsx, code: `async function save() {}\nconst x = <button onClick={() => { save(); }}>Save</button>;`, errors: [{ messageId: "progress" }] },
     { filename: tsx, code: `const api = { save: async () => {} };\nconst x = <Pressable onPress={api.save} />;\nfunction Pressable(p: { onPress?: () => void }) { return null; }`, errors: [{ messageId: "progress" }] },
+    // An optional async prop, an optional call, or a handler picked by a condition.
+    { filename: tsx, code: `function A({ onSave }: { onSave?: () => Promise<void> }) { return <button onClick={onSave}>Save</button>; }`, errors: [{ messageId: "progress" }] },
+    { filename: tsx, code: `function A({ onSave }: { onSave?: () => Promise<void> }) { return <button onClick={() => void onSave?.()}>Save</button>; }`, errors: [{ messageId: "progress" }] },
+    { filename: tsx, code: `async function save() {}\ndeclare const ok: boolean;\nconst x = <button onClick={ok ? save : undefined}>Save</button>;`, errors: [{ messageId: "progress" }] },
+    // A component that awaits its handler can't wait for a promise the handler threw away.
+    { filename: tsx, code: `function AsyncButton(props: { onClick?: () => void | Promise<void>; children: string }) { return null; }\nasync function save() {}\nconst x = <AsyncButton onClick={() => void save()}>Save</AsyncButton>;`, errors: [{ messageId: "progress" }] },
+    { filename: tsx, code: `function AsyncButton(props: { onClick?: () => void | Promise<void>; children: string }) { return null; }\nasync function save() {}\ndeclare const ok: boolean;\nconst x = <AsyncButton onClick={ok ? () => void save() : undefined}>Save</AsyncButton>;`, errors: [{ messageId: "progress" }] },
+    // The handler on the left of ?? or ||, and an optional member.
+    { filename: tsx, code: `function A({ onSave }: { onSave?: () => Promise<void> }) { return <button onClick={onSave ?? (() => {})}>Save</button>; }`, errors: [{ messageId: "progress" }] },
+    { filename: tsx, code: `declare const api: { save: () => Promise<void> } | undefined;\nconst x = <button onClick={api?.save}>Save</button>;`, errors: [{ messageId: "progress" }] },
   ],
 });
 
 untyped.run("click-shows-progress without types", rules["click-shows-progress"], {
-  valid: [{ code: `const x = <button onClick={save}>Save</button>;` }],
+  valid: [{ code: `const x = <button onClick={save}>Save</button>;` }, { code: `const x = <button onClick={() => onClose?.()}>Close</button>;` }],
   invalid: [
     { code: `const x = <button onClick={async () => { await save(); }}>Save</button>;`, errors: [{ messageId: "progress" }] },
     { code: `const x = <button onClick={() => void save()}>Save</button>;`, errors: [{ messageId: "progress" }] },
@@ -66,6 +81,8 @@ untyped.run("no-render-wait-timer", rules["no-render-wait-timer"], {
     { code: `setTimeout(() => setCopied(false), 1500);` },
     { code: `window.setTimeout(close, 300);` },
     { code: `setTimeout(tick, delayMs);` },
+    // Can't tell the delay of spread arguments.
+    { code: `setTimeout(...args);` },
   ],
   invalid: [
     { code: `setTimeout(() => input.focus(), 50);`, errors: [{ messageId: "timer", data: { ms: "50" } }] },
@@ -92,6 +109,12 @@ typed.run("effect-returns-cleanup-only", rules["effect-returns-cleanup-only"], {
     { filename: tsx, code: `useEffect(() => { const pick = (xs: number[]) => xs.find((x) => x > 1); return () => pick([]); }, []);` },
     // Not an effect.
     { filename: tsx, code: `${box}useMemo(() => box.current?.scrollTo({ top: 0 }), []);` },
+    // React's own EffectCallback returns void | Destructor.
+    { filename: tsx, code: `declare const effect: () => void | (() => void);\nuseEffect(() => effect(), [effect]);` },
+    { filename: tsx, code: `declare const effect: () => void | (() => void);\nuseEffect(() => { return effect(); }, [effect]);` },
+    // A type parameter whose constraint is a cleanup or nothing.
+    { filename: tsx, code: `function useSetup<T extends (() => void) | undefined>(setup: () => T) { useEffect(() => setup(), [setup]); }` },
+    { filename: tsx, code: `function useAny<T>(setup: () => T) { useEffect(() => setup(), [setup]); }` },
   ],
   invalid: [
     // Earshot, 25 Nov 2026.
@@ -116,6 +139,32 @@ typed.run("effect-returns-cleanup-only", rules["effect-returns-cleanup-only"], {
     { filename: tsx, code: `${box}useEffect(() => { return box.current?.scrollIntoView(); }, []);`, errors: [{ messageId: "returned" }] },
     { filename: tsx, code: `declare function load(): Promise<void>;\nuseEffect(() => { return load(); }, []);`, errors: [{ messageId: "returned" }] },
     { filename: tsx, code: `declare function load(): Promise<void>;\nuseEffect(async () => { await load(); }, []);`, errors: [{ messageId: "async" }] },
+    // Sometimes a cleanup, sometimes false: reported, but braces would drop the cleanup, so no fix.
+    {
+      filename: tsx,
+      code: `declare const store: { subscribe(cb: () => void): () => void };\ndeclare const on: boolean;\nuseEffect(() => on && store.subscribe(() => {}), [on]);`,
+      output: null,
+      errors: [{ messageId: "mixed" }],
+    },
+    {
+      filename: tsx,
+      code: `declare const store: { subscribe(cb: () => void): () => void };\ndeclare const on: boolean;\nuseEffect(() => { return on ? store.subscribe(() => {}) : null; }, [on]);`,
+      errors: [{ messageId: "returned" }],
+    },
+    // One branch is a cleanup, the other a scroll call (a Promise in Chrome).
+    {
+      filename: tsx,
+      code: `${box}declare const store: { subscribe(cb: () => void): () => void };\ndeclare const on: boolean;\nuseEffect(() => (on ? store.subscribe(() => {}) : box.current?.scrollTo({ top: 0 })), [on]);`,
+      output: null,
+      errors: [{ messageId: "mixed" }],
+    },
+    // The fix keeps a body that can't start a statement an expression.
+    {
+      filename: tsx,
+      code: `useEffect(() => function () { console.log(1); }(), []);`,
+      output: `useEffect(() => { (function () { console.log(1); }()); }, []);`,
+      errors: [{ messageId: "concise" }],
+    },
   ],
 });
 
@@ -126,6 +175,8 @@ untyped.run("effect-returns-cleanup-only without types", rules["effect-returns-c
     // Without types a returned name may be a cleanup, and so may a block's return.
     { code: `useEffect(() => stop, [stop]);` },
     { code: `useEffect(() => { return store.subscribe(cb); }, []);` },
+    // void always gives undefined.
+    { code: `useEffect(() => void load(), []);` },
   ],
   invalid: [
     // No fix without types: it might return a cleanup.
@@ -144,6 +195,8 @@ untyped.run("no-sleep-in-tests", rules["no-sleep-in-tests"], {
     // A helper that returns the promise; its callers are what's checked.
     { filename: testFile, code: `const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));` },
     { filename: testFile, code: `async function f() { await vi.waitFor(() => expect(x).toBe(1)); }` },
+    // A helper named wait that's handed a condition waits for it.
+    { filename: testFile, code: `async function f() { await wait(() => ready()); }` },
     { filename: testFile, code: `setTimeout(() => done(), 10);` },
   ],
   invalid: [
@@ -162,6 +215,8 @@ untyped.run("prefer-kind-discriminant", rules["prefer-kind-discriminant"], {
     { code: `type Shape = { kind: "circle"; r: number } | { kind: "square"; side: number };` },
     { code: `type Props = { type: string; name: string };` },
     { code: `type T = { type: "a" };` },
+    // Already has a kind, so renaming type to kind would collide.
+    { code: `type EventBody = { type: "tool.call"; kind: ToolKind } | { type: "error"; message: string };` },
   ],
   invalid: [
     {

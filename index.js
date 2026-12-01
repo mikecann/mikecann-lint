@@ -40,7 +40,7 @@ const IGNORES = [
   "**/.next/**",
   "**/.convex/**",
   "**/vendor/**",
-  "**/*.d.ts",
+  "**/*.d.{ts,mts,cts}",
   "**/.claude/worktrees/**",
   "**/.codex/worktrees/**",
   "**/.threadbear/**",
@@ -154,6 +154,8 @@ export default async function mikecannLint({ root, react, convex: useConvex, unt
       {
         name: "mikecann-lint/components",
         files: COMPONENTS,
+        // Tests have their own sleep rule; Convex and notReact .tsx aren't UI.
+        ignores: [...TEST_FILES, ...CONVEX, ...notReact],
         rules: {
           "mikecann-lint/click-shows-progress": "error",
           "mikecann-lint/no-render-wait-timer": "error",

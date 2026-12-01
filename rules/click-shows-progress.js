@@ -7,14 +7,14 @@
 
 const EVENTS = new Set(["onClick", "onPress"]);
 // Props that show a control is busy or can't be pressed again.
-const BUSY_PROPS = new Set(["disabled", "aria-disabled", "aria-busy", "loading", "isLoading", "pending", "busy"]);
+const BUSY_PROPS = new Set(["disabled", "aria-disabled", "aria-busy", "loading", "isLoading", "pending", "busy", "isDisabled", "isPending", "isBusy", "inert"]);
 const FUNCTIONS = new Set(["ArrowFunctionExpression", "FunctionExpression"]);
 
 function typeServices(context) {
   const services = context.sourceCode.parserServices;
   if (!services?.program || !services.esTreeNodeToTSNodeMap) return null;
   const checker = services.program.getTypeChecker();
-  const typeOf = (node) => checker.getTypeAtLocation(services.esTreeNodeToTSNodeMap.get(node));
+  const typeOf = (node) => checker.getNonNullableType(checker.getTypeAtLocation(services.esTreeNodeToTSNodeMap.get(node)));
   // The type the prop asks for: a component whose handler prop returns a
   // promise awaits it and shows its own progress.
   const expectsAsync = (expression) => {
@@ -33,6 +33,12 @@ function isThenable(type) {
   return Boolean(then);
 }
 
+// Client-side navigation shows itself: react-router's navigate returns
+// void | Promise<void>.
+function isNavigate(type) {
+  return (type.aliasSymbol?.name ?? type.getSymbol()?.name) === "NavigateFunction";
+}
+
 function returnsThenable(types, node) {
   if (!types) return false;
   return types.typeOf(node).getCallSignatures().some((s) => isThenable(s.getReturnType()));
@@ -42,9 +48,12 @@ function returnsThenable(types, node) {
 function startsAsync(types, expression) {
   if (!expression) return false;
   if (expression.type === "AwaitExpression") return true;
-  const call = expression.type === "UnaryExpression" && expression.operator === "void" ? expression.argument : expression;
+  const voided = expression.type === "UnaryExpression" && expression.operator === "void";
+  let call = voided ? expression.argument : expression;
+  if (call.type === "ChainExpression") call = call.expression;
   if (call.type !== "CallExpression") return false;
-  if (!types) return expression !== call; // untyped: only an explicit `void call()`
+  if (!types) return voided; // untyped: only an explicit `void call()`
+  if (isNavigate(types.typeOf(call.callee))) return false;
   return isThenable(types.typeOf(call));
 }
 
@@ -55,7 +64,25 @@ function handlerStartsAsync(types, handler) {
     return handler.body.body.some((s) => s.type === "ExpressionStatement" && startsAsync(types, s.expression));
   }
   if (handler.type === "Identifier" || handler.type === "MemberExpression") return returnsThenable(types, handler);
-  return false;
+  return branches(handler).some((b) => handlerStartsAsync(types, b));
+}
+
+// The handlers a `cond ? a : b`, `cond && a`, `a ?? b`, `a || b` or `a?.b`
+// handler can be.
+function branches(handler) {
+  if (handler.type === "ConditionalExpression") return [handler.consequent, handler.alternate];
+  if (handler.type === "LogicalExpression") return handler.operator === "&&" ? [handler.right] : [handler.left, handler.right];
+  if (handler.type === "ChainExpression") return [handler.expression];
+  return [];
+}
+
+// The component can only await the work if the handler returns its promise.
+function handsOverPromise(types, handler) {
+  const options = branches(handler);
+  if (options.length) return options.every((b) => !handlerStartsAsync(types, b) || handsOverPromise(types, b));
+  if (!FUNCTIONS.has(handler.type)) return true;
+  if (handler.async) return true;
+  return handler.body.type !== "BlockStatement" && !(handler.body.type === "UnaryExpression" && handler.body.operator === "void");
 }
 
 function showsBusy(opening) {
@@ -83,7 +110,7 @@ export default {
         if (showsBusy(node.parent)) return;
         const handler = node.value.expression;
         if (!handlerStartsAsync(types, handler)) return;
-        if (types?.expectsAsync(handler)) return;
+        if (types?.expectsAsync(handler) && handsOverPromise(types, handler)) return;
         context.report({ node, messageId: "progress", data: { event: node.name.name } });
       },
     };

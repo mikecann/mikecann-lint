@@ -28,15 +28,35 @@ function typeServices(context) {
   const services = context.sourceCode.parserServices;
   if (!services?.program || !services.esTreeNodeToTSNodeMap) return null;
   const checker = services.program.getTypeChecker();
-  return (node) => {
-    const type = checker.getTypeAtLocation(services.esTreeNodeToTSNodeMap.get(node));
+  const classify = (node) => {
+    let type = checker.getTypeAtLocation(services.esTreeNodeToTSNodeMap.get(node));
+    // A type parameter: judge it by what it's constrained to.
+    if (type.isTypeParameter?.()) {
+      const constraint = checker.getBaseConstraintOfType(type);
+      if (!constraint) return "unknown";
+      type = constraint;
+    }
     const parts = type.isUnion() ? type.types : [type];
     const names = parts.map((t) => checker.typeToString(t));
     // Can't tell, so don't guess.
     if (names.some((n) => n === "any" || n === "unknown")) return "unknown";
-    const cleanup = parts.every((t, i) => names[i] === "undefined" || t.getCallSignatures().length > 0);
-    return cleanup ? "cleanup" : "value";
+    const callable = parts.map((t) => t.getCallSignatures().length > 0);
+    // React's own EffectCallback returns void | Destructor.
+    const nothing = (n) => n === "undefined" || (n === "void" && callable.some(Boolean));
+    if (parts.every((t, i) => callable[i] || nothing(names[i]))) return "cleanup";
+    // Sometimes a cleanup: report it, but a fix would drop the cleanup.
+    return callable.some(Boolean) ? "mixed" : "value";
   };
+  // Each branch of a conditional on its own, so `on ? subscribe() : scroll()`
+  // isn't let off as React's `void | cleanup`.
+  const typeOf = (node) => {
+    if (node.type !== "ConditionalExpression") return classify(node);
+    const kinds = new Set([typeOf(node.consequent), typeOf(node.alternate)]);
+    if (kinds.size === 1) return [...kinds][0];
+    if (kinds.has("unknown")) return "unknown";
+    return "mixed";
+  };
+  return typeOf;
 }
 
 export default {
@@ -48,6 +68,8 @@ export default {
     messages: {
       concise:
         "This effect returns the value of its expression, which React treats as a cleanup and calls on unmount; a non-function crashes the app with \"destroy is not a function\" (DOM scroll methods now return Promises). Wrap the body in braces: `() => { expr; }`. If it really returns a cleanup, write `() => { return expr; }`.",
+      mixed:
+        "This effect returns a cleanup only some of the time; otherwise it returns a value that isn't a function (false or null), which React calls on unmount, crashing with \"destroy is not a function\". Wrapping it in braces would drop the cleanup, so return it or nothing: `() => { if (on) return subscribe(cb); }`.",
       returned:
         "This effect returns a value that isn't a function, which React treats as a cleanup and calls on unmount, crashing with \"destroy is not a function\". Call it as a statement and return nothing, or return a cleanup function.",
       async:
@@ -73,18 +95,23 @@ export default {
         }
         const body = effect.body;
         if (FUNCTIONS.has(body.type)) return;
-        const kind = typeOf ? typeOf(body) : body.type === "Identifier" ? "unknown" : "value";
-        if (kind !== "value") return;
+        const kind = typeOf
+          ? typeOf(body)
+          : body.type === "Identifier" || (body.type === "UnaryExpression" && body.operator === "void") ? "unknown" : "value";
+        if (kind !== "value" && kind !== "mixed") return;
         // Only fix when types say it's not a function, so a cleanup is never dropped.
-        const fix = typeOf
+        const fix = kind === "value" && typeOf
           ? (fixer) => {
               const arrow = context.sourceCode.getTokenBefore(body, (t) => t.value === "=>");
               const start = arrow.range[1];
               const text = context.sourceCode.text.slice(start, effect.range[1]).trim();
-              return fixer.replaceTextRange([start, effect.range[1]], ` { ${text}; }`);
+              // A statement can't start with these, so keep it an expression.
+              const first = context.sourceCode.getTokenAfter(arrow).value;
+              const statement = ["function", "class", "let", "async"].includes(first) ? `(${text})` : text;
+              return fixer.replaceTextRange([start, effect.range[1]], ` { ${statement}; }`);
             }
           : null;
-        context.report({ node: body, messageId: "concise", fix });
+        context.report({ node: body, messageId: kind === "mixed" ? "mixed" : "concise", fix });
       },
       ReturnStatement(node) {
         if (!node.argument || effects.size === 0) return;
@@ -93,7 +120,8 @@ export default {
         if (!effects.has(fn)) return;
         const arg = node.argument;
         if (FUNCTIONS.has(arg.type)) return;
-        if (typeOf(arg) === "value") context.report({ node: arg, messageId: "returned" });
+        const kind = typeOf(arg);
+        if (kind === "value" || kind === "mixed") context.report({ node: arg, messageId: "returned" });
       },
     };
   },

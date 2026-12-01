@@ -8,7 +8,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 const CODE = /\.(?:ts|tsx|mts|cts|js|jsx|mjs|cjs)$/;
-const CONFIGS = ["eslint.config.js", "eslint.config.mjs", "eslint.config.cjs", "eslint.config.ts", "eslint.config.mts"];
+const CONFIGS = ["eslint.config.js", "eslint.config.mjs", "eslint.config.cjs", "eslint.config.ts", "eslint.config.mts", "eslint.config.cts"];
 const LINT_SCRIPT = "eslint . --max-warnings 0";
 const CONFIG_FILE = `import mikecannLint from "mikecann-lint";
 
@@ -18,9 +18,15 @@ export default await mikecannLint({ root: import.meta.dirname });
 const [command, ...args] = process.argv.slice(2);
 const cwd = fs.realpathSync(process.cwd());
 
+// Untrimmed: a NUL-separated (-z) path may start with a space.
 function git(...gitArgs) {
   try {
-    return execFileSync("git", gitArgs, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
+    return execFileSync("git", gitArgs, {
+      cwd,
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "ignore"],
+      maxBuffer: 64 * 1024 * 1024,
+    });
   } catch {
     return "";
   }
@@ -48,19 +54,25 @@ function init() {
   const missing = ["eslint", "mikecann-lint"].filter((name) => !deps[name]);
   if (missing.length) {
     const pm = packageManager();
-    const add = pm === "npm" ? ["install", "--save-dev"] : ["add", "--dev"];
+    // pnpm's `add` has no --dev (it reads it as -d -e -v); -D works for pnpm and bun.
+    const add = pm === "npm" ? ["install", "--save-dev"] : ["add", "-D"];
     console.log(`Installing ${missing.join(", ")} with ${pm}`);
     const run = spawnSync(pm, [...add, ...missing.map((n) => (n === "eslint" ? "eslint@^10" : n))], { cwd, stdio: "inherit" });
+    if (run.error) console.error(`mikecann-lint: couldn't run ${pm}: ${run.error.message}`);
     if (run.status !== 0) process.exit(run.status ?? 1);
   }
 
   const existing = CONFIGS.find((f) => fs.existsSync(path.join(cwd, f)));
-  if (existing)
+  // A config that doesn't use the pack yet: the app adds it by hand, so a
+  // baseline now would record the old config's problems, not the pack's.
+  const needsPack = Boolean(existing) && !fs.readFileSync(path.join(cwd, existing), "utf8").includes("mikecann-lint");
+  if (needsPack)
     console.log(
-      `${existing} already exists. Add mikecann-lint to it (import it first, so typescript-eslint gets TypeScript 6):\n\n` +
-        `  import mikecannLint from "mikecann-lint";\n  export default [...(await mikecannLint({ root: import.meta.dirname })), /* the app's own blocks */];\n`,
+      `${existing} already exists. Add mikecann-lint to it:\n\n` +
+        `  import mikecannLint from "mikecann-lint";\n  export default [...(await mikecannLint({ root: import.meta.dirname })), /* the app's own blocks */];\n\n` +
+        `Take typescript-eslint, the Convex plugin and react-hooks from it too (import { tseslint, convexPlugin, reactHooks } from "mikecann-lint") rather than importing them yourself, so they all get its TypeScript 6.\n`,
     );
-  else {
+  else if (!existing) {
     fs.writeFileSync(path.join(cwd, "eslint.config.mjs"), CONFIG_FILE);
     console.log("Wrote eslint.config.mjs");
   }
@@ -74,28 +86,42 @@ function init() {
   } else if (!fresh.scripts.lint.includes("eslint")) console.log(`Note: the lint script doesn't run eslint: ${fresh.scripts.lint}`);
 
   if (args.includes("--baseline")) {
+    if (needsPack) {
+      console.error(`mikecann-lint: no baseline yet. Add mikecann-lint to ${existing} as above, then run: npx eslint . --suppress-all --max-warnings 0`);
+      process.exit(1);
+    }
     const eslint = eslintBin();
-    if (!eslint) return console.error("mikecann-lint: eslint isn't installed here.");
+    if (!eslint) {
+      console.error("mikecann-lint: eslint isn't installed here.");
+      process.exit(1);
+    }
     console.log("Recording today's problems in eslint-suppressions.json, so only new code has to pass");
-    spawnSync(eslint, [".", "--suppress-all", "--max-warnings", "0"], { cwd, stdio: "inherit" });
+    // Parse errors and warnings can't be recorded, so they still fail lint.
+    const run = spawnSync(eslint, [".", "--suppress-all", "--max-warnings", "0"], { cwd, stdio: "inherit" });
+    if (run.status !== 0) {
+      console.error("mikecann-lint: eslint found problems it couldn't record (above). Fix them, or list files no tsconfig includes in `untyped`.");
+      process.exit(run.status ?? 1);
+    }
   }
 }
 
 // What this checkout changed: uncommitted and untracked files, plus commits
 // not yet on the main branch (or not pushed, when it is the main branch).
+// Paths come NUL-separated and from the repo's top, so names git would quote
+// and apps in a subfolder of their repo both work.
 function changedFiles() {
   const base =
     ["origin/HEAD", "origin/main", "origin/master", "main", "master"]
-      .map((ref) => git("merge-base", "HEAD", ref))
+      .map((ref) => git("merge-base", "HEAD", ref).trim())
       .find(Boolean) ?? "";
   const lists = [
-    git("diff", "--name-only", "--diff-filter=ACMR", "HEAD"),
-    git("ls-files", "--others", "--exclude-standard"),
-    base ? git("diff", "--name-only", "--diff-filter=ACMR", base, "HEAD") : "",
+    git("diff", "-z", "--no-relative", "--name-only", "--diff-filter=ACMR", "HEAD"),
+    git("ls-files", "-z", "--full-name", "--others", "--exclude-standard"),
+    base ? git("diff", "-z", "--no-relative", "--name-only", "--diff-filter=ACMR", base, "HEAD") : "",
   ];
-  const top = fs.realpathSync(git("rev-parse", "--show-toplevel") || cwd);
+  const top = fs.realpathSync(git("rev-parse", "--show-toplevel").replace(/\n$/, "") || cwd);
   const files = new Set();
-  for (const line of lists.join("\n").split("\n")) {
+  for (const line of lists.join("\0").split("\0")) {
     if (!CODE.test(line)) continue;
     const abs = path.join(top, line);
     if (!abs.startsWith(cwd + path.sep) || !fs.existsSync(abs)) continue;
@@ -109,11 +135,9 @@ function changed() {
   if (!eslint || !CONFIGS.some((f) => fs.existsSync(path.join(cwd, f)))) return;
   const files = changedFiles();
   if (!files.length) return;
-  const run = spawnSync(
-    eslint,
-    ["--max-warnings", "0", "--no-warn-ignored", "--pass-on-unpruned-suppressions", ...files],
-    { cwd, stdio: "inherit" },
-  );
+  // No --pass-on-unpruned-suppressions: a change that fixes an exempt problem
+  // leaves its exemption stale, which fails `eslint .` in CI, so say so now.
+  const run = spawnSync(eslint, ["--max-warnings", "0", "--no-warn-ignored", "--", ...files], { cwd, stdio: "inherit" });
   process.exit(run.status ?? 1);
 }
 

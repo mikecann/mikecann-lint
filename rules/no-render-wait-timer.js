@@ -19,6 +19,8 @@ function isTimer(callee) {
 }
 
 function shortDelay(node) {
+  // Spread arguments: the delay can't be read.
+  if (node.arguments.some((a) => a.type === "SpreadElement")) return false;
   const delay = node.arguments[1];
   if (!delay) return true;
   return delay.type === "Literal" && typeof delay.value === "number" && delay.value <= LIMIT_MS;
