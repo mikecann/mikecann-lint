@@ -28,15 +28,13 @@ function typeServices(context) {
   const services = context.sourceCode.parserServices;
   if (!services?.program || !services.esTreeNodeToTSNodeMap) return null;
   const checker = services.program.getTypeChecker();
-  const classify = (node) => {
-    let type = checker.getTypeAtLocation(services.esTreeNodeToTSNodeMap.get(node));
+  const typeAt = (node) => {
+    const type = checker.getTypeAtLocation(services.esTreeNodeToTSNodeMap.get(node));
     // A type parameter: judge it by what it's constrained to.
-    if (type.isTypeParameter?.()) {
-      const constraint = checker.getBaseConstraintOfType(type);
-      if (!constraint) return "unknown";
-      type = constraint;
-    }
-    const parts = type.isUnion() ? type.types : [type];
+    return type.isTypeParameter?.() ? checker.getBaseConstraintOfType(type) : type;
+  };
+  const partsOf = (type) => (type.isUnion() ? type.types : [type]);
+  const classify = (parts) => {
     const names = parts.map((t) => checker.typeToString(t));
     // Can't tell, so don't guess.
     if (names.some((n) => n === "any" || n === "unknown")) return "unknown";
@@ -47,14 +45,36 @@ function typeServices(context) {
     // Sometimes a cleanup: report it, but a fix would drop the cleanup.
     return callable.some(Boolean) ? "mixed" : "value";
   };
-  // Each branch of a conditional on its own, so `on ? subscribe() : scroll()`
-  // isn't let off as React's `void | cleanup`.
+  // A branch that's never a cleanup is reported even beside one of unknown type.
+  const combine = (kinds) => {
+    const set = new Set(kinds);
+    if (set.size === 1) return kinds[0];
+    return set.has("value") || set.has("mixed") ? "mixed" : "unknown";
+  };
+  // What the left of `??` or `||` never returns itself, and what it may hand
+  // on to the right.
+  const OPERATORS = {
+    "??": { drops: ["null", "undefined", "void"], handsOn: ["null", "undefined", "void", "any", "unknown"] },
+    "||": {
+      drops: ["null", "undefined", "void", "false", "0", "0n", '""'],
+      handsOn: ["null", "undefined", "void", "false", "0", "0n", '""', "any", "unknown", "number", "string", "bigint"],
+    },
+  };
+  // Each branch of a conditional, `??` or `||` on its own, so
+  // `on ? subscribe() : scroll()` and `maybe() ?? scroll()` aren't let off as
+  // React's `void | cleanup`.
   const typeOf = (node) => {
-    if (node.type !== "ConditionalExpression") return classify(node);
-    const kinds = new Set([typeOf(node.consequent), typeOf(node.alternate)]);
-    if (kinds.size === 1) return [...kinds][0];
-    if (kinds.has("unknown")) return "unknown";
-    return "mixed";
+    if (node.type === "ConditionalExpression") return combine([typeOf(node.consequent), typeOf(node.alternate)]);
+    const operator = node.type === "LogicalExpression" && OPERATORS[node.operator];
+    const type = typeAt(operator ? node.left : node);
+    if (!type) return "unknown";
+    if (!operator) return classify(partsOf(type));
+    const parts = partsOf(type);
+    const name = (t) => checker.typeToString(t);
+    const kept = parts.filter((t) => !operator.drops.includes(name(t)));
+    const kinds = kept.length ? [classify(kept)] : [];
+    if (parts.some((t) => operator.handsOn.includes(name(t)))) kinds.push(typeOf(node.right));
+    return kinds.length ? combine(kinds) : "unknown";
   };
   return typeOf;
 }
@@ -70,6 +90,8 @@ export default {
         "This effect returns the value of its expression, which React treats as a cleanup and calls on unmount; a non-function crashes the app with \"destroy is not a function\" (DOM scroll methods now return Promises). Wrap the body in braces: `() => { expr; }`. If it really returns a cleanup, write `() => { return expr; }`.",
       mixed:
         "This effect returns a cleanup only some of the time; otherwise it returns a value that isn't a function (false or null), which React calls on unmount, crashing with \"destroy is not a function\". Wrapping it in braces would drop the cleanup, so return it or nothing: `() => { if (on) return subscribe(cb); }`.",
+      returnedMixed:
+        "This effect returns a cleanup only some of the time; otherwise it returns a value that isn't a function (false or null), which React calls on unmount, crashing with \"destroy is not a function\". Return the cleanup or nothing: `if (on) return subscribe(cb);`.",
       returned:
         "This effect returns a value that isn't a function, which React treats as a cleanup and calls on unmount, crashing with \"destroy is not a function\". Call it as a statement and return nothing, or return a cleanup function.",
       async:
@@ -121,7 +143,7 @@ export default {
         const arg = node.argument;
         if (FUNCTIONS.has(arg.type)) return;
         const kind = typeOf(arg);
-        if (kind === "value" || kind === "mixed") context.report({ node: arg, messageId: "returned" });
+        if (kind === "value" || kind === "mixed") context.report({ node: arg, messageId: kind === "mixed" ? "returnedMixed" : "returned" });
       },
     };
   },

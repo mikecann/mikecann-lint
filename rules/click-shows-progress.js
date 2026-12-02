@@ -23,7 +23,18 @@ function typeServices(context) {
     const options = wanted.isUnion() ? wanted.types : [wanted];
     return options.some((t) => t.getCallSignatures().some((s) => isThenable(s.getReturnType())));
   };
-  return { typeOf, expectsAsync };
+  // Whether the left of `a ?? b` or `a || b` can hand on to `b`: a function
+  // is never nullish or falsy.
+  const fallsThrough = (left, operator) => {
+    const type = checker.getTypeAtLocation(services.esTreeNodeToTSNodeMap.get(left));
+    const parts = type.isUnion() ? type.types : [type];
+    return parts.some((t) => {
+      const name = checker.typeToString(t);
+      if (["null", "undefined", "void", "any", "unknown"].includes(name) || t.isTypeParameter?.()) return true;
+      return operator === "||" && t.getCallSignatures().length === 0;
+    });
+  };
+  return { typeOf, expectsAsync, fallsThrough };
 }
 
 function isThenable(type) {
@@ -64,21 +75,25 @@ function handlerStartsAsync(types, handler) {
     return handler.body.body.some((s) => s.type === "ExpressionStatement" && startsAsync(types, s.expression));
   }
   if (handler.type === "Identifier" || handler.type === "MemberExpression") return returnsThenable(types, handler);
-  return branches(handler).some((b) => handlerStartsAsync(types, b));
+  return branches(types, handler).some((b) => handlerStartsAsync(types, b));
 }
 
 // The handlers a `cond ? a : b`, `cond && a`, `a ?? b`, `a || b` or `a?.b`
 // handler can be.
-function branches(handler) {
+function branches(types, handler) {
   if (handler.type === "ConditionalExpression") return [handler.consequent, handler.alternate];
-  if (handler.type === "LogicalExpression") return handler.operator === "&&" ? [handler.right] : [handler.left, handler.right];
+  if (handler.type === "LogicalExpression") {
+    if (handler.operator === "&&") return [handler.right];
+    if (types && !types.fallsThrough(handler.left, handler.operator)) return [handler.left];
+    return [handler.left, handler.right];
+  }
   if (handler.type === "ChainExpression") return [handler.expression];
   return [];
 }
 
 // The component can only await the work if the handler returns its promise.
 function handsOverPromise(types, handler) {
-  const options = branches(handler);
+  const options = branches(types, handler);
   if (options.length) return options.every((b) => !handlerStartsAsync(types, b) || handsOverPromise(types, b));
   if (!FUNCTIONS.has(handler.type)) return true;
   if (handler.async) return true;

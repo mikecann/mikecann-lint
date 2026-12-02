@@ -44,6 +44,9 @@ typed.run("click-shows-progress", rules["click-shows-progress"], {
     { filename: tsx, code: `async function save() {}\nconst x = <form onSubmit={save} />;` },
     // Busy props from React Aria and HeroUI.
     { filename: tsx, code: `declare function Button(p: { onPress?: () => void; isDisabled?: boolean; children?: string }): null;\nasync function save() {}\ndeclare const busy: boolean;\nconst x = <Button isDisabled={busy} onPress={() => void save()}>Save</Button>;` },
+    // The left of ?? or || is always a function, so the async right side never runs.
+    { filename: tsx, code: `declare const save: () => void;\ndeclare const other: () => Promise<void>;\nconst x = <button onClick={save ?? other}>Save</button>;` },
+    { filename: tsx, code: `declare const save: () => void;\ndeclare const other: () => Promise<void>;\nconst x = <button onClick={save || other}>Save</button>;` },
     { filename: tsx, code: `declare function Button(p: { onPress?: () => void; isPending?: boolean; children?: string }): null;\nasync function save() {}\ndeclare const busy: boolean;\nconst x = <Button isPending={busy} onPress={() => void save()}>Save</Button>;` },
     // Client-side navigation shows itself (react-router's navigate returns void | Promise<void>).
     { filename: tsx, code: `interface NavigateFunction { (to: string): void | Promise<void>; (delta: number): void | Promise<void> }\ndeclare const navigate: NavigateFunction;\nconst x = <button onClick={() => navigate("/x")}>Go</button>;` },
@@ -65,6 +68,7 @@ typed.run("click-shows-progress", rules["click-shows-progress"], {
     // The handler on the left of ?? or ||, and an optional member.
     { filename: tsx, code: `function A({ onSave }: { onSave?: () => Promise<void> }) { return <button onClick={onSave ?? (() => {})}>Save</button>; }`, errors: [{ messageId: "progress" }] },
     { filename: tsx, code: `declare const api: { save: () => Promise<void> } | undefined;\nconst x = <button onClick={api?.save}>Save</button>;`, errors: [{ messageId: "progress" }] },
+    { filename: tsx, code: `declare const save: (() => void) | undefined;\ndeclare const other: () => Promise<void>;\nconst x = <button onClick={save ?? other}>Save</button>;`, errors: [{ messageId: "progress" }] },
   ],
 });
 
@@ -115,6 +119,10 @@ typed.run("effect-returns-cleanup-only", rules["effect-returns-cleanup-only"], {
     // A type parameter whose constraint is a cleanup or nothing.
     { filename: tsx, code: `function useSetup<T extends (() => void) | undefined>(setup: () => T) { useEffect(() => setup(), [setup]); }` },
     { filename: tsx, code: `function useAny<T>(setup: () => T) { useEffect(() => setup(), [setup]); }` },
+    // ?? and || that only ever give a cleanup or nothing; a branch of unknown type beside a cleanup.
+    { filename: tsx, code: `declare function maybe(): (() => void) | undefined;\nuseEffect(() => maybe() ?? undefined, []);` },
+    { filename: tsx, code: `declare function maybe(): (() => void) | undefined;\ndeclare const stop: () => void;\nuseEffect(() => maybe() || stop, []);` },
+    { filename: tsx, code: `declare function mystery(): any;\ndeclare const stop: () => void;\ndeclare const on: boolean;\nuseEffect(() => (on ? mystery() : stop), [on]);` },
   ],
   invalid: [
     // Earshot, 25 Nov 2026.
@@ -149,9 +157,15 @@ typed.run("effect-returns-cleanup-only", rules["effect-returns-cleanup-only"], {
     {
       filename: tsx,
       code: `declare const store: { subscribe(cb: () => void): () => void };\ndeclare const on: boolean;\nuseEffect(() => { return on ? store.subscribe(() => {}) : null; }, [on]);`,
-      errors: [{ messageId: "returned" }],
+      errors: [{ messageId: "returnedMixed" }],
     },
     // One branch is a cleanup, the other a scroll call (a Promise in Chrome).
+    // The same through ?? and ||, which TypeScript types as React's void | cleanup.
+    { filename: tsx, code: `${box}declare function maybe(): (() => void) | undefined;\nuseEffect(() => maybe() ?? box.current?.scrollTo({ top: 0 }), []);`, output: null, errors: [{ messageId: "mixed" }] },
+    { filename: tsx, code: `${box}declare function maybe(): (() => void) | undefined;\nuseEffect(() => maybe() || box.current!.scrollTo({ top: 0 }), []);`, output: null, errors: [{ messageId: "mixed" }] },
+    { filename: tsx, code: `${box}declare function maybe(): (() => void) | undefined;\nuseEffect(() => { return maybe() ?? box.current?.scrollTo({ top: 0 }); }, []);`, errors: [{ messageId: "returnedMixed" }] },
+    // A branch of unknown type doesn't hide one that's never a cleanup.
+    { filename: tsx, code: `${box}declare function mystery(): any;\ndeclare const on: boolean;\nuseEffect(() => (on ? mystery() : box.current?.scrollTo({ top: 0 })), [on]);`, output: null, errors: [{ messageId: "mixed" }] },
     {
       filename: tsx,
       code: `${box}declare const store: { subscribe(cb: () => void): () => void };\ndeclare const on: boolean;\nuseEffect(() => (on ? store.subscribe(() => {}) : box.current?.scrollTo({ top: 0 })), [on]);`,
