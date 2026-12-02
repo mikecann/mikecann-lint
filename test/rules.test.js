@@ -47,6 +47,7 @@ typed.run("click-shows-progress", rules["click-shows-progress"], {
     // The left of ?? or || is always a function, so the async right side never runs.
     { filename: tsx, code: `declare const save: () => void;\ndeclare const other: () => Promise<void>;\nconst x = <button onClick={save ?? other}>Save</button>;` },
     { filename: tsx, code: `declare const save: () => void;\ndeclare const other: () => Promise<void>;\nconst x = <button onClick={save || other}>Save</button>;` },
+    { filename: tsx, code: `function F<T extends () => void>(save: T, other: () => Promise<void>) { return <button onClick={save ?? other}>Save</button>; }` },
     { filename: tsx, code: `declare function Button(p: { onPress?: () => void; isPending?: boolean; children?: string }): null;\nasync function save() {}\ndeclare const busy: boolean;\nconst x = <Button isPending={busy} onPress={() => void save()}>Save</Button>;` },
     // Client-side navigation shows itself (react-router's navigate returns void | Promise<void>).
     { filename: tsx, code: `interface NavigateFunction { (to: string): void | Promise<void>; (delta: number): void | Promise<void> }\ndeclare const navigate: NavigateFunction;\nconst x = <button onClick={() => navigate("/x")}>Go</button>;` },
@@ -69,6 +70,7 @@ typed.run("click-shows-progress", rules["click-shows-progress"], {
     { filename: tsx, code: `function A({ onSave }: { onSave?: () => Promise<void> }) { return <button onClick={onSave ?? (() => {})}>Save</button>; }`, errors: [{ messageId: "progress" }] },
     { filename: tsx, code: `declare const api: { save: () => Promise<void> } | undefined;\nconst x = <button onClick={api?.save}>Save</button>;`, errors: [{ messageId: "progress" }] },
     { filename: tsx, code: `declare const save: (() => void) | undefined;\ndeclare const other: () => Promise<void>;\nconst x = <button onClick={save ?? other}>Save</button>;`, errors: [{ messageId: "progress" }] },
+    { filename: tsx, code: `type Missing = undefined;\ndeclare const save: Missing;\ndeclare const other: () => Promise<void>;\nconst x = <button onClick={save ?? other}>Save</button>;`, errors: [{ messageId: "progress" }] },
   ],
 });
 
@@ -123,6 +125,9 @@ typed.run("effect-returns-cleanup-only", rules["effect-returns-cleanup-only"], {
     { filename: tsx, code: `declare function maybe(): (() => void) | undefined;\nuseEffect(() => maybe() ?? undefined, []);` },
     { filename: tsx, code: `declare function maybe(): (() => void) | undefined;\ndeclare const stop: () => void;\nuseEffect(() => maybe() || stop, []);` },
     { filename: tsx, code: `declare function mystery(): any;\ndeclare const stop: () => void;\ndeclare const on: boolean;\nuseEffect(() => (on ? mystery() : stop), [on]);` },
+    // The left only ever hands on to the cleanup: an enum member that's 0, an alias of undefined.
+    { filename: tsx, code: `enum Mode { Off = 0, On = 1 }\ndeclare const stop: () => void;\nuseEffect(() => Mode.Off || stop, []);` },
+    { filename: tsx, code: `type Nil = undefined;\ndeclare const nil: Nil;\ndeclare const stop: () => void;\nuseEffect(() => nil ?? stop, []);` },
   ],
   invalid: [
     // Earshot, 25 Nov 2026.
@@ -164,6 +169,10 @@ typed.run("effect-returns-cleanup-only", rules["effect-returns-cleanup-only"], {
     { filename: tsx, code: `${box}declare function maybe(): (() => void) | undefined;\nuseEffect(() => maybe() ?? box.current?.scrollTo({ top: 0 }), []);`, output: null, errors: [{ messageId: "mixed" }] },
     { filename: tsx, code: `${box}declare function maybe(): (() => void) | undefined;\nuseEffect(() => maybe() || box.current!.scrollTo({ top: 0 }), []);`, output: null, errors: [{ messageId: "mixed" }] },
     { filename: tsx, code: `${box}declare function maybe(): (() => void) | undefined;\nuseEffect(() => { return maybe() ?? box.current?.scrollTo({ top: 0 }); }, []);`, errors: [{ messageId: "returnedMixed" }] },
+    { filename: tsx, code: `enum Mode { Off = 0, On = 1 }\ndeclare const mode: Mode;\ndeclare const stop: () => void;\nuseEffect(() => mode || stop, []);`, output: null, errors: [{ messageId: "mixed" }] },
+    // A void call on the left (scrollTo returns a Promise in Chrome), alone or nested.
+    { filename: tsx, code: `${box}declare const stop: () => void;\nuseEffect(() => box.current!.scrollTo({ top: 0 }) ?? stop, []);`, output: null, errors: [{ messageId: "mixed" }] },
+    { filename: tsx, code: `${box}declare function maybe(): (() => void) | undefined;\ndeclare const stop: () => void;\nuseEffect(() => maybe() ?? box.current!.scrollTo({ top: 0 }) ?? stop, []);`, output: null, errors: [{ messageId: "mixed" }] },
     // A branch of unknown type doesn't hide one that's never a cleanup.
     { filename: tsx, code: `${box}declare function mystery(): any;\ndeclare const on: boolean;\nuseEffect(() => (on ? mystery() : box.current?.scrollTo({ top: 0 })), [on]);`, output: null, errors: [{ messageId: "mixed" }] },
     {

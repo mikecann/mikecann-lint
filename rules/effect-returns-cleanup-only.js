@@ -10,6 +10,7 @@
 // a function, or, with type information, has a function (or undefined) type,
 // as in `() => store.subscribe(cb)`. With type information it also checks a
 // block body's `return` values. Async effects always return a promise.
+import { dropped, handsOn } from "./operands.js";
 
 const HOOKS = new Set(["useEffect", "useLayoutEffect", "useInsertionEffect"]);
 const FUNCTIONS = new Set(["ArrowFunctionExpression", "FunctionExpression"]);
@@ -51,29 +52,20 @@ function typeServices(context) {
     if (set.size === 1) return kinds[0];
     return set.has("value") || set.has("mixed") ? "mixed" : "unknown";
   };
-  // What the left of `??` or `||` never returns itself, and what it may hand
-  // on to the right.
-  const OPERATORS = {
-    "??": { drops: ["null", "undefined", "void"], handsOn: ["null", "undefined", "void", "any", "unknown"] },
-    "||": {
-      drops: ["null", "undefined", "void", "false", "0", "0n", '""'],
-      handsOn: ["null", "undefined", "void", "false", "0", "0n", '""', "any", "unknown", "number", "string", "bigint"],
-    },
-  };
   // Each branch of a conditional, `??` or `||` on its own, so
   // `on ? subscribe() : scroll()` and `maybe() ?? scroll()` aren't let off as
-  // React's `void | cleanup`.
+  // React's `void | cleanup`. A void call on the left stays in: it's the
+  // scroll that returns a Promise.
   const typeOf = (node) => {
     if (node.type === "ConditionalExpression") return combine([typeOf(node.consequent), typeOf(node.alternate)]);
-    const operator = node.type === "LogicalExpression" && OPERATORS[node.operator];
+    const operator = node.type === "LogicalExpression" && node.operator !== "&&" ? node.operator : null;
     const type = typeAt(operator ? node.left : node);
     if (!type) return "unknown";
     if (!operator) return classify(partsOf(type));
-    const parts = partsOf(type);
-    const name = (t) => checker.typeToString(t);
-    const kept = parts.filter((t) => !operator.drops.includes(name(t)));
-    const kinds = kept.length ? [classify(kept)] : [];
-    if (parts.some((t) => operator.handsOn.includes(name(t)))) kinds.push(typeOf(node.right));
+    const nested = node.left.type === "ConditionalExpression" || (node.left.type === "LogicalExpression" && node.left.operator !== "&&");
+    const kept = partsOf(type).filter((t) => !dropped(t, operator));
+    const kinds = nested ? [typeOf(node.left)] : kept.length ? [classify(kept)] : [];
+    if (handsOn(checker, type, operator)) kinds.push(typeOf(node.right));
     return kinds.length ? combine(kinds) : "unknown";
   };
   return typeOf;

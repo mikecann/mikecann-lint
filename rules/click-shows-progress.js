@@ -4,6 +4,7 @@
 // the mechanical part: a click or press that starts async work on a control
 // that never disables. With type information it also sees named handlers
 // (`onClick={save}`) and calls whose promise is thrown away (`void save()`).
+import { handsOn } from "./operands.js";
 
 const EVENTS = new Set(["onClick", "onPress"]);
 // Props that show a control is busy or can't be pressed again.
@@ -25,15 +26,8 @@ function typeServices(context) {
   };
   // Whether the left of `a ?? b` or `a || b` can hand on to `b`: a function
   // is never nullish or falsy.
-  const fallsThrough = (left, operator) => {
-    const type = checker.getTypeAtLocation(services.esTreeNodeToTSNodeMap.get(left));
-    const parts = type.isUnion() ? type.types : [type];
-    return parts.some((t) => {
-      const name = checker.typeToString(t);
-      if (["null", "undefined", "void", "any", "unknown"].includes(name) || t.isTypeParameter?.()) return true;
-      return operator === "||" && t.getCallSignatures().length === 0;
-    });
-  };
+  const fallsThrough = (left, operator) =>
+    handsOn(checker, checker.getTypeAtLocation(services.esTreeNodeToTSNodeMap.get(left)), operator);
   return { typeOf, expectsAsync, fallsThrough };
 }
 
