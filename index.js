@@ -57,12 +57,15 @@ function reactRules() {
   return rules;
 }
 
-// Convex's recommended rules, warnings made errors, plus no-collect-in-query.
+// Convex's recommended rules, warnings made errors, plus no-collect-in-query,
+// minus no-process-env: in two weeks on Threadbear it was right 0 times of 3,
+// and agents got round it by routing new reads through an exempt one.
 function convexRules() {
   const rules = {};
   for (const block of [convex.configs.recommended].flat())
     for (const [name, level] of Object.entries(block.rules ?? {})) rules[name] = level === "off" ? "off" : "error";
   rules["@convex-dev/no-collect-in-query"] = "error";
+  rules["@convex-dev/no-process-env"] = "off";
   return rules;
 }
 

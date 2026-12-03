@@ -9,7 +9,9 @@ import path from "node:path";
 
 const CODE = /\.(?:ts|tsx|mts|cts|js|jsx|mjs|cjs)$/;
 const CONFIGS = ["eslint.config.js", "eslint.config.mjs", "eslint.config.cjs", "eslint.config.ts", "eslint.config.mts", "eslint.config.cts"];
-const LINT_SCRIPT = "eslint . --max-warnings 0";
+// --pass-on-unpruned-suppressions: fixing an old exempt problem shouldn't fail
+// lint ("suppressions left that do not occur anymore"); prune whenever.
+const LINT_SCRIPT = "eslint . --max-warnings 0 --pass-on-unpruned-suppressions";
 const CONFIG_FILE = `import mikecannLint from "mikecann-lint";
 
 export default await mikecannLint({ root: import.meta.dirname });
@@ -109,6 +111,24 @@ function init() {
 // not yet on the main branch (or not pushed, when it is the main branch).
 // Paths come NUL-separated and from the repo's top, so names git would quote
 // and apps in a subfolder of their repo both work.
+// Untracked files touched since the last commit. One left lying about from
+// before it (an old scratch test) isn't this work's, and failed Port Geo's
+// turn-end lint four times in a row (Nov 2026).
+function untrackedSinceHead() {
+  const since = Number(git("log", "-1", "--format=%ct").trim()) * 1000 || 0;
+  const top = git("rev-parse", "--show-toplevel").replace(/\n$/, "") || cwd;
+  return git("ls-files", "-z", "--full-name", "--others", "--exclude-standard")
+    .split("\0")
+    .filter((file) => {
+      try {
+        return file && fs.statSync(path.join(top, file)).mtimeMs > since;
+      } catch {
+        return false;
+      }
+    })
+    .join("\0");
+}
+
 function changedFiles() {
   const base =
     ["origin/HEAD", "origin/main", "origin/master", "main", "master"]
@@ -116,7 +136,7 @@ function changedFiles() {
       .find(Boolean) ?? "";
   const lists = [
     git("diff", "-z", "--no-relative", "--name-only", "--diff-filter=ACMR", "HEAD"),
-    git("ls-files", "-z", "--full-name", "--others", "--exclude-standard"),
+    untrackedSinceHead(),
     base ? git("diff", "-z", "--no-relative", "--name-only", "--diff-filter=ACMR", base, "HEAD") : "",
   ];
   const top = fs.realpathSync(git("rev-parse", "--show-toplevel").replace(/\n$/, "") || cwd);
@@ -135,9 +155,12 @@ function changed() {
   if (!eslint || !CONFIGS.some((f) => fs.existsSync(path.join(cwd, f)))) return;
   const files = changedFiles();
   if (!files.length) return;
-  // No --pass-on-unpruned-suppressions: a change that fixes an exempt problem
-  // leaves its exemption stale, which fails `eslint .` in CI, so say so now.
-  const run = spawnSync(eslint, ["--max-warnings", "0", "--no-warn-ignored", "--", ...files], { cwd, stdio: "inherit" });
+  // A fixed old problem leaves its exemption stale, which doesn't fail (the
+  // lint script `init` writes passes on it too).
+  const run = spawnSync(eslint, ["--max-warnings", "0", "--no-warn-ignored", "--pass-on-unpruned-suppressions", "--", ...files], {
+    cwd,
+    stdio: "inherit",
+  });
   process.exit(run.status ?? 1);
 }
 

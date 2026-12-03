@@ -1,6 +1,6 @@
 {
   "name": "mikecann-lint",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "description": "A small, strict ESLint setup for Convex + TypeScript + React apps. Every rule is there because it caught a real bug.",
   "type": "module",
   "license": "MIT",
@@ -38,10 +38,10 @@
   },
   "scripts": {
     "test": "node --test test/*.test.js",
-    "lint": "eslint . --max-warnings 0"
+    "lint": "eslint . --max-warnings 0 --pass-on-unpruned-suppressions"
   },
   "peerDependencies": {
-    "eslint": "^9.24.0 || ^10.0.0"
+    "eslint": "^9.28.0 || ^10.0.0"
   },
   "dependencies": {
     "@convex-dev/eslint-plugin": "^5.0.1",

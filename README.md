@@ -11,7 +11,7 @@ npx mikecann-lint init              # a new app
 npx mikecann-lint init --baseline   # an existing app: today's problems are recorded as exempt
 ```
 
-`init` installs `eslint` and `mikecann-lint`, writes `eslint.config.mjs`, and adds `"lint": "eslint . --max-warnings 0"`. With `--baseline` it also runs `eslint --suppress-all`, which records every current error in `eslint-suppressions.json`. Only new code has to pass, and you can burn the old ones down whenever. Run `npx eslint . --fix` first to clear the ones that fix themselves. Parse errors (files no tsconfig includes, see `untyped` below) can't be recorded, so `init` fails until they're fixed. If the app already has an eslint config, `init` prints what to add to it; add that, then run `npx eslint . --suppress-all --max-warnings 0` yourself.
+`init` installs `eslint` and `mikecann-lint`, writes `eslint.config.mjs`, and adds `"lint": "eslint . --max-warnings 0 --pass-on-unpruned-suppressions"`. With `--baseline` it also runs `eslint --suppress-all`, which records every current error in `eslint-suppressions.json`. Only new code has to pass, and you can burn the old ones down whenever. Run `npx eslint . --fix` first to clear the ones that fix themselves. Parse errors (files no tsconfig includes, see `untyped` below) can't be recorded, so `init` fails until they're fixed. If the app already has an eslint config, `init` prints what to add to it; add that, then run `npx eslint . --suppress-all --max-warnings 0` yourself.
 
 The config, if you'd rather write it yourself:
 
@@ -39,7 +39,7 @@ Don't import `typescript-eslint`, `@convex-dev/eslint-plugin` or `eslint-plugin-
 | Rule | Why it's here |
 |---|---|
 | React Compiler rules from `eslint-plugin-react-hooks` 7 (`set-state-in-effect`, `refs`, `purity`, `immutability`, `exhaustive-deps` and the rest of `recommended-latest`), all errors, except `incompatible-library` and `unsupported-syntax`, which only say the compiler can't optimise something | Effects that set state caused real bugs, and Opus 5.5 still writes them: a render loop on the new tab dashboard (Oct 2026), an audio blip in Cannvas, a 30 ms timer loop in Let's Build It, inventory saving 55 tools to an old location, a production "too many re-renders" in cann-finances. Run on the files before those fixes, these rules flagged the bad line in 3 of 8. |
-| `@convex-dev/eslint-plugin` recommended, warnings as errors | The Convex team's rules. On Threadbear's schema they found 10 indexes that duplicate the start of another. |
+| `@convex-dev/eslint-plugin` recommended, warnings as errors, except `no-process-env` | The Convex team's rules. On Threadbear's schema they found 10 indexes that duplicate the start of another. |
 | `@convex-dev/no-collect-in-query` | Unbounded `.collect()` in queries: corrected in May 2026 and fixed again in Let's Build It (#918, #990), Cannvas and Agent Archive. |
 | State machine rules, when the app uses `@convex-dev/state-machines` | Nothing writes a machine's state around it. Picked up from the app's own copy of the library, with type information. |
 | `mikecann-lint/effect-returns-cleanup-only` | An effect's return value is its cleanup. Earshot's website (25 Nov 2026) had `useEffect(() => box.current?.scrollTo({ top: 0 }), [key])`; current Chrome makes `scrollTo`, `scrollBy` and `scrollIntoView` return a Promise, so React got a promise as the cleanup and leaving the page blanked the app with "destroy is not a function". TypeScript's DOM types still say `void`, so typecheck passed. Flags a concise-body effect (`() => expr`) unless `expr` is a function, or typed as one (`() => store.subscribe(cb)`); with types also a block body's `return` of a non-function, and any `async` effect. Fix: wrap the body in braces, `() => { expr; }`; `--fix` does it where the type says it's not a cleanup. An effect that returns a cleanup only some of the time (`() => on && subscribe(cb)`) is reported without a fix, as braces would drop the cleanup. Measured: 2 in mikes-new-tab, 2 in Stash It, all `setX(...)` or a focus. |
@@ -54,6 +54,8 @@ Don't import `typescript-eslint`, `@convex-dev/eslint-plugin` or `eslint-plugin-
 | `eslint-comments/require-description`, `no-unlimited-disable`, `ban-ts-comment`, unused disables as errors | Every way out of a rule says why. Agents write justifications for skipping the right fix; at least they're visible this way. |
 
 ## Deliberately not in it
+
+- **`@convex-dev/no-process-env`.** On in 0.1-0.5. In two weeks of blocking Threadbear landings it was wrong all three times it fired, and agents got round it by routing a new read through one already exempt rather than moving anything.
 
 - **A ban on `useEffect` or `setTimeout`.** The bugs came from setting state in effects and from fixed sleeps in tests, and both have rules above. A ban would hit about 530 effects and 85 component timers across the apps, and mostly teach agents to wrap their way around it. Timers in Convex actions are abort and retry delays, which are fine.
 - **typescript-eslint's `strictTypeChecked`, `noUncheckedIndexedAccess`, `exactOptionalPropertyTypes`, no `as`, no `switch`, `max-lines`.** Measured on Cannvas they add about 650 lint problems and 135 type errors, mostly from rules no bug traces back to. Apps can still turn them on for themselves.
@@ -70,7 +72,7 @@ When an agent gets something wrong that a rule could catch:
 
 ## Upgrading
 
-`npm install -D mikecann-lint@latest`, then `npx eslint . --prune-suppressions`. When a rule gets narrower, problems you'd recorded as exempt stop happening, and ESLint fails until the exemptions file is pruned. The same goes for fixing an old problem by hand: prune, and the file shrinks.
+`npm install -D mikecann-lint@latest`, then `npx eslint . --prune-suppressions` to drop exemptions for problems that no longer happen (a rule got narrower, or someone fixed an old problem). Lint doesn't fail on those leftovers (`--pass-on-unpruned-suppressions`, in the script `init` writes and in `changed`), so pruning can wait. Before 0.6 it did fail, with "suppressions left that do not occur anymore", three times in two weeks; add the flag to an older app's lint script.
 
 When an upgrade adds a rule, record what it finds today without touching the other exemptions: `npx eslint . --suppress-rule <rule>` for each new rule (0.2.0 added `@typescript-eslint/no-floating-promises`, `no-misused-promises`, `switch-exhaustiveness-check` and `no-unused-vars`; 0.3.0 added `mikecann-lint/no-import-cycle`; 0.4.0 added `mikecann-lint/effect-returns-cleanup-only`, which `npx eslint . --fix` mostly clears instead). If the app's own config already sets one of them, its setting still wins, as it comes after the pack.
 
@@ -78,7 +80,7 @@ From 0.1.0 with npm: 0.1.0 linked its TypeScript 6's `tsc` over the app's, and u
 
 ## In the agent's loop
 
-A rule only helps if it runs while the agent works. Threadbear runs `mikecann-lint changed` at the end of every turn that edits code (a home patch in `~/.threadbear/patches/lint.ts`), and tells the agent about failures. It lints only the files the checkout changed, so it takes a few seconds. When a change fixes a problem that was recorded as exempt, it fails the way CI's `eslint .` would ("suppressions left that do not occur anymore"): run `npx eslint . --prune-suppressions` and commit the smaller file.
+A rule only helps if it runs while the agent works. Threadbear runs `mikecann-lint changed` at the end of every turn that edits code (a home patch in `~/.threadbear/patches/lint.ts`), and tells the agent about failures. It lints only the files the checkout changed, so it takes a few seconds. Untracked files count only if they changed since the last commit, so an old scratch file lying about doesn't fail every turn (it did, four times, in Port Geo).
 
 ## TypeScript 7
 

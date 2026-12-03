@@ -88,12 +88,26 @@ describe("changed", () => {
     assert.deepEqual(linted(dir), ["-x.ts"]);
   });
 
-  it("lets eslint fail on exemptions the change made stale, as CI does", () => {
+  it("doesn't fail on exemptions the change made stale, as the lint script doesn't", () => {
     const dir = app(tmp(), { config: "export default [];\n" });
     repo(dir);
     fs.writeFileSync(path.join(dir, "a.ts"), "export {};\n");
     run(dir, ["changed"]);
-    assert.ok(!argsOf(path.join(dir, "node_modules", ".bin"), "eslint").includes("--pass-on-unpruned-suppressions"));
+    assert.ok(argsOf(path.join(dir, "node_modules", ".bin"), "eslint").includes("--pass-on-unpruned-suppressions"));
+  });
+
+  it("leaves out an untracked file nobody has touched since the last commit", () => {
+    const dir = app(tmp(), { config: "export default [];\n" });
+    fs.writeFileSync(path.join(dir, "old.ts"), "export {};\n");
+    const longAgo = new Date(Date.now() - 3_600_000);
+    fs.utimesSync(path.join(dir, "old.ts"), longAgo, longAgo);
+    fs.writeFileSync(path.join(dir, ".gitignore"), "node_modules\n");
+    git(dir, "init", "-q");
+    git(dir, "add", ".gitignore", "package.json", "eslint.config.mjs");
+    git(dir, "commit", "-qm", "init");
+    fs.writeFileSync(path.join(dir, "new.ts"), "export {};\n");
+    run(dir, ["changed"]);
+    assert.deepEqual(linted(dir), ["new.ts"]);
   });
 
   it("finds an eslint.config.cts", () => {
@@ -122,6 +136,13 @@ describe("init", () => {
     assert.equal(argsOf(path.join(dir, "node_modules", ".bin"), "eslint"), null);
     assert.notEqual(result.status, 0);
     assert.match(result.stdout + result.stderr, /--suppress-all/);
+  });
+
+  it("writes a lint script that doesn't fail on stale exemptions", () => {
+    const dir = app(tmp(), { config: 'import mikecannLint from "mikecann-lint";\nexport default await mikecannLint({ root: import.meta.dirname });\n' });
+    run(dir, ["init"]);
+    const { scripts } = JSON.parse(fs.readFileSync(path.join(dir, "package.json"), "utf8"));
+    assert.match(scripts.lint, /--pass-on-unpruned-suppressions/);
   });
 
   it("records a baseline when the existing config already uses the pack", () => {
