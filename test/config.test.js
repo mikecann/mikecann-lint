@@ -87,12 +87,26 @@ describe("component rules", () => {
     const rules = await rulesFor("file.tsx");
     assert.ok(rules.includes("mikecann-lint/click-shows-progress"));
     assert.ok(rules.includes("mikecann-lint/no-render-wait-timer"));
+    assert.ok(rules.includes("mikecann-lint/no-eyebrow"));
+    assert.ok(rules.includes("mikecann-lint/no-em-dash-in-ui"));
   });
   it("stay off in tests, Convex functions and notReact files", async () => {
     for (const file of ["file.test.tsx", "convex/email.tsx", "server/page.tsx"]) {
       const rules = await rulesFor(file);
       assert.ok(!rules.includes("mikecann-lint/click-shows-progress"), file);
       assert.ok(!rules.includes("mikecann-lint/no-render-wait-timer"), file);
+      assert.ok(!rules.includes("mikecann-lint/no-eyebrow"), file);
     }
+  });
+});
+
+describe("Convex rules", () => {
+  const rulesFor = async (file) => Object.keys((await react.calculateConfigForFile(path.join(fixture, file))).rules ?? {});
+  it("check capped reads in Convex functions, not tests", async () => {
+    assert.ok((await rulesFor("convex/rows.ts")).includes("mikecann-lint/no-filter-after-take"));
+    assert.ok(!(await rulesFor("convex/rows.test.ts")).includes("mikecann-lint/no-filter-after-take"));
+  });
+  it("leave lifecycle fields alone when the app doesn't use the state machines library", async () => {
+    assert.ok(!(await rulesFor("convex/schema.ts")).includes("mikecann-lint/status-on-state-machine"));
   });
 });

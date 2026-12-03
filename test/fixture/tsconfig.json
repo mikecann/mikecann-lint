@@ -1,1 +1,1 @@
-{ "compilerOptions": { "strict": true, "jsx": "preserve", "target": "ES2022", "module": "ESNext", "moduleResolution": "Bundler", "noEmit": true }, "include": ["*.tsx", "*.ts"] }
+{ "compilerOptions": { "strict": true, "jsx": "preserve", "target": "ES2022", "module": "ESNext", "moduleResolution": "Bundler", "noEmit": true }, "include": ["*.tsx", "*.ts", "convex/*.ts"] }

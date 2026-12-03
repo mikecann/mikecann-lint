@@ -162,6 +162,8 @@ export default async function mikecannLint({ root, react, convex: useConvex, unt
         rules: {
           "mikecann-lint/click-shows-progress": "error",
           "mikecann-lint/no-render-wait-timer": "error",
+          "mikecann-lint/no-eyebrow": "error",
+          "mikecann-lint/no-em-dash-in-ui": "error",
         },
       },
     );
@@ -172,12 +174,19 @@ export default async function mikecannLint({ root, react, convex: useConvex, unt
       files: CONVEX,
       ignores: TEST_FILES,
       plugins: { "@convex-dev": convex },
-      rules: convexRules(),
+      rules: { ...convexRules(), "mikecann-lint/no-filter-after-take": "error" },
     });
     const machines = await loadMachines(root);
     if (machines)
       configs.push(
         { name: "mikecann-lint/machines", files: CONVEX, ignores: TEST_FILES, ...machines.configs.recommended },
+        {
+          // Lifecycles go on the library the app already has.
+          name: "mikecann-lint/lifecycles",
+          files: CONVEX,
+          ignores: TEST_FILES,
+          rules: { "mikecann-lint/status-on-state-machine": "error" },
+        },
         {
           // The catalog registers the delivery that timers fire through.
           name: "mikecann-lint/machines-catalog",
